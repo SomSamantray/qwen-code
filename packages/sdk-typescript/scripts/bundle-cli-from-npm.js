@@ -155,6 +155,7 @@ function bundleSplitNativePackages(cliDistDir, sdkCliDistDir) {
     // Legacy pre-split CLI tarball: verify ripgrep binaries were actually
     // copied from vendor/ rather than silently shipping a stripped tree.
     for (const spec of NATIVE_PLATFORM_SPECS) {
+      if (!spec.requiredTools.includes('ripgrep')) continue;
       const rgLeaf = spec.os === 'win32' ? 'rg.exe' : 'rg';
       const rgPath = join(sdkVendorDir, 'ripgrep', spec.vendorDir, rgLeaf);
       if (!existsSync(rgPath)) {
@@ -167,6 +168,15 @@ function bundleSplitNativePackages(cliDistDir, sdkCliDistDir) {
   }
 
   for (const spec of NATIVE_PLATFORM_SPECS) {
+    // Earlier split CLI releases only declared the core ripgrep-bearing
+    // platforms; newer additive platforms (e.g. linux-riscv64) are skipped only
+    // when completely absent from optionalDependencies.
+    if (
+      !Object.prototype.hasOwnProperty.call(optionalDeps, spec.packageName) &&
+      !spec.requiredTools.includes('ripgrep')
+    ) {
+      continue;
+    }
     const expectedVersion = optionalDeps[spec.packageName];
     if (typeof expectedVersion !== 'string' || !expectedVersion) {
       throw new Error(

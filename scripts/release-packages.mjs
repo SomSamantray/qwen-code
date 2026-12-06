@@ -39,6 +39,14 @@ export const NATIVE_PLATFORM_SPECS = [
     requiredTools: ['ripgrep', 'session-scan', 'landlock-run'],
   },
   {
+    id: 'linux-riscv64',
+    packageName: '@qwen-code/native-linux-riscv64',
+    os: 'linux',
+    cpu: 'riscv64',
+    vendorDir: 'riscv64-linux',
+    requiredTools: ['session-scan'],
+  },
+  {
     id: 'darwin-arm64',
     packageName: '@qwen-code/native-darwin-arm64',
     os: 'darwin',

@@ -18,65 +18,99 @@ import { pathToFileURL } from 'node:url';
 // Kept inline (pinned by parity test against scripts/release-packages.mjs)
 // because release-sdk.yml fetches this helper as a single standalone file.
 export const REQUIRED_SDK_NATIVE_BINARIES = [
-  { tool: 'ripgrep', path: 'dist/cli/vendor/ripgrep/x64-linux/rg', unix: true },
   {
+    packageName: '@qwen-code/native-linux-x64',
+    tool: 'ripgrep',
+    path: 'dist/cli/vendor/ripgrep/x64-linux/rg',
+    unix: true,
+  },
+  {
+    packageName: '@qwen-code/native-linux-x64',
     tool: 'session-scan',
     path: 'dist/cli/vendor/session-scan/x64-linux/qwen-session-scan',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-linux-x64',
     tool: 'landlock-run',
     path: 'dist/cli/vendor/landlock-run/x64-linux/qwen-landlock-run',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-linux-arm64',
     tool: 'ripgrep',
     path: 'dist/cli/vendor/ripgrep/arm64-linux/rg',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-linux-arm64',
     tool: 'session-scan',
     path: 'dist/cli/vendor/session-scan/arm64-linux/qwen-session-scan',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-linux-arm64',
     tool: 'landlock-run',
     path: 'dist/cli/vendor/landlock-run/arm64-linux/qwen-landlock-run',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-linux-riscv64',
+    tool: 'session-scan',
+    path: 'dist/cli/vendor/session-scan/riscv64-linux/qwen-session-scan',
+    unix: true,
+  },
+  {
+    packageName: '@qwen-code/native-darwin-arm64',
     tool: 'ripgrep',
     path: 'dist/cli/vendor/ripgrep/arm64-darwin/rg',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-darwin-arm64',
     tool: 'session-scan',
     path: 'dist/cli/vendor/session-scan/arm64-darwin/qwen-session-scan',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-darwin-x64',
     tool: 'ripgrep',
     path: 'dist/cli/vendor/ripgrep/x64-darwin/rg',
     unix: true,
   },
   {
+    packageName: '@qwen-code/native-win32-x64',
     tool: 'ripgrep',
     path: 'dist/cli/vendor/ripgrep/x64-win32/rg.exe',
     unix: false,
   },
 ];
 
+const CORE_SPLIT_NATIVE_PACKAGES = new Set(
+  REQUIRED_SDK_NATIVE_BINARIES.filter((entry) => entry.tool === 'ripgrep').map(
+    (entry) => entry.packageName,
+  ),
+);
+
 const REQUIRED_BINARIES_SIDECAR = 'required-native-binaries.json';
 
-function hasSplitNativeOptionalDeps(manifestPath) {
-  if (!existsSync(manifestPath)) return false;
+function collectSplitManifestBinaries(manifestPath) {
+  if (!existsSync(manifestPath)) return null;
   try {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    return Object.keys(manifest?.optionalDependencies ?? {}).some((name) =>
-      name.startsWith('@qwen-code/native-'),
+    const declared = new Set(
+      Object.keys(manifest?.optionalDependencies ?? {}).filter((name) =>
+        name.startsWith('@qwen-code/native-'),
+      ),
     );
+    if (declared.size === 0) return null;
+    return REQUIRED_SDK_NATIVE_BINARIES.filter(
+      (entry) =>
+        CORE_SPLIT_NATIVE_PACKAGES.has(entry.packageName) ||
+        declared.has(entry.packageName),
+    ).map(({ path, unix }) => ({ path, unix }));
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -114,8 +148,10 @@ export function inferRequiredToolsFromVersion(cliVersion) {
 
 function inferRequiredBinariesFromVersion(cliVersion) {
   const tools = new Set(inferRequiredToolsFromVersion(cliVersion));
-  return REQUIRED_SDK_NATIVE_BINARIES.filter((entry) =>
-    tools.has(entry.tool),
+  return REQUIRED_SDK_NATIVE_BINARIES.filter(
+    (entry) =>
+      CORE_SPLIT_NATIVE_PACKAGES.has(entry.packageName) &&
+      tools.has(entry.tool),
   ).map(({ path, unix }) => ({ path, unix }));
 }
 
@@ -139,24 +175,23 @@ export function detectRequiredSdkNativeBinaries(
   cliVersion,
   cliPackagePath = process.env.CLI_PACKAGE_PATH,
 ) {
-  const allSplitBinaries = () =>
-    REQUIRED_SDK_NATIVE_BINARIES.map(({ path, unix }) => ({ path, unix }));
-
   if (cliPackagePath && existsSync(cliPackagePath)) {
-    if (hasSplitNativeOptionalDeps(join(cliPackagePath, 'package.json'))) {
-      return allSplitBinaries();
+    const splitBinaries = collectSplitManifestBinaries(
+      join(cliPackagePath, 'package.json'),
+    );
+    if (splitBinaries) {
+      return splitBinaries;
     }
     return collectLegacySourceBinaries(join(cliPackagePath, 'vendor'));
   }
 
   const coreVendorDir = resolve(sdkDirectory, '..', 'core', 'vendor');
   if (existsSync(coreVendorDir)) {
-    if (
-      hasSplitNativeOptionalDeps(
-        resolve(sdkDirectory, '..', '..', 'dist', 'package.json'),
-      )
-    ) {
-      return allSplitBinaries();
+    const splitBinaries = collectSplitManifestBinaries(
+      resolve(sdkDirectory, '..', '..', 'dist', 'package.json'),
+    );
+    if (splitBinaries) {
+      return splitBinaries;
     }
     return collectLegacySourceBinaries(coreVendorDir);
   }

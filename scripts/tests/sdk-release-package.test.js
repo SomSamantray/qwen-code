@@ -75,6 +75,7 @@ it('keeps REQUIRED_SDK_NATIVE_BINARIES aligned with scripts/release-packages.mjs
     for (const { tool, binaryName } of NATIVE_VENDOR_TOOLS) {
       if (!spec.requiredTools.includes(tool)) continue;
       expected.push({
+        packageName: spec.packageName,
         tool,
         path: `dist/cli/vendor/${tool}/${spec.vendorDir}/${binaryName(spec.os)}`,
         unix: spec.os !== 'win32',
@@ -342,6 +343,165 @@ it.skipIf(process.platform === 'win32')(
         join(sdkCliDir, 'vendor', 'tree-sitter', 'tree-sitter-bash.wasm'),
       ),
     ).toBe(true);
+
+    // An earlier 5-package split CLI (declaring only ripgrep-bearing core
+    // platforms, before linux-riscv64 was added) must still bundle and pass
+    // SDK validation cleanly, while a 6-package split CLI declaring
+    // @qwen-code/native-linux-riscv64 must fail closed if its binary is absent.
+    const legacySplitWork = mkdtempSync(join(tmpdir(), 'sdk-bundle-5pkg-'));
+    dirs.push(legacySplitWork);
+    const legacyCliDir = join(legacySplitWork, 'package');
+    const legacySdkRoot = join(legacySplitWork, 'sdk');
+    mkdirSync(join(legacySdkRoot, 'dist'), { recursive: true });
+    mkdirSync(join(legacyCliDir, 'vendor', 'tree-sitter'), { recursive: true });
+    writeFileSync(join(legacyCliDir, 'cli.js'), 'console.log("cli");\n');
+    writeFileSync(
+      join(legacyCliDir, 'vendor', 'tree-sitter', 'tree-sitter-bash.wasm'),
+      'wasm',
+    );
+    const coreSpecs = NATIVE_PLATFORM_SPECS.filter((spec) =>
+      spec.requiredTools.includes('ripgrep'),
+    );
+    writeFileSync(
+      join(legacyCliDir, 'package.json'),
+      JSON.stringify({
+        name: '@qwen-code/qwen-code',
+        version: '0.29.5',
+        optionalDependencies: Object.fromEntries(
+          coreSpecs.map((spec) => [spec.packageName, '0.29.5']),
+        ),
+      }),
+    );
+    for (const spec of coreSpecs) {
+      const nativePkgDir = join(legacySplitWork, 'native', spec.id, 'package');
+      mkdirSync(nativePkgDir, { recursive: true });
+      writeFileSync(
+        join(nativePkgDir, 'package.json'),
+        JSON.stringify({ name: spec.packageName, version: '0.29.5' }),
+      );
+      for (const { tool, binaryName } of NATIVE_VENDOR_TOOLS) {
+        if (!spec.requiredTools.includes(tool)) continue;
+        const binPath = join(
+          nativePkgDir,
+          'vendor',
+          tool,
+          spec.vendorDir,
+          binaryName(spec.os),
+        );
+        mkdirSync(dirname(binPath), { recursive: true });
+        writeFileSync(binPath, `${spec.id}:${tool}`);
+        chmodSync(binPath, spec.os === 'win32' ? 0o644 : 0o755);
+      }
+    }
+    bundleCliFromNpm({ cliDistDir: legacyCliDir, sdkRoot: legacySdkRoot });
+    expect(
+      existsSync(
+        join(
+          legacySdkRoot,
+          'dist',
+          'cli',
+          'vendor',
+          'session-scan',
+          'riscv64-linux',
+          'qwen-session-scan',
+        ),
+      ),
+    ).toBe(false);
+
+    // An explicit but malformed/empty additive optionalDependency must fail
+    // closed instead of being silently treated as an older 5-package CLI.
+    const malformedSdkRoot = join(legacySplitWork, 'sdk-malformed');
+    mkdirSync(join(malformedSdkRoot, 'dist'), { recursive: true });
+    const malformedManifest = JSON.parse(
+      readFileSync(join(legacyCliDir, 'package.json'), 'utf8'),
+    );
+    writeFileSync(
+      join(legacyCliDir, 'package.json'),
+      JSON.stringify({
+        ...malformedManifest,
+        optionalDependencies: {
+          ...malformedManifest.optionalDependencies,
+          '@qwen-code/native-linux-riscv64': '',
+        },
+      }),
+    );
+    expect(() =>
+      bundleCliFromNpm({ cliDistDir: legacyCliDir, sdkRoot: malformedSdkRoot }),
+    ).toThrow(/omits optionalDependency @qwen-code\/native-linux-riscv64/);
+    writeFileSync(
+      join(legacyCliDir, 'package.json'),
+      JSON.stringify(malformedManifest),
+    );
+    writeFileSync(
+      join(legacySdkRoot, 'package.json'),
+      JSON.stringify({
+        name: '@qwen-code/sdk',
+        version: '1.2.3',
+        files: ['dist'],
+        exports: { '.': './dist/index.mjs' },
+      }),
+    );
+    writeFileSync(join(legacySdkRoot, 'dist', 'index.mjs'), 'export {};\n');
+    writeFileSync(
+      join(legacySdkRoot, 'dist', 'BUNDLED_CLI_VERSION'),
+      '0.29.5\n',
+    );
+    const prevCliPath = process.env.CLI_PACKAGE_PATH;
+    try {
+      process.env.CLI_PACKAGE_PATH = legacyCliDir;
+      const legacyOut = join(legacySplitWork, 'handoff');
+      packSdk(legacySdkRoot, legacyOut, '1.2.3', '0.29.5');
+      expect(
+        validateSdkTarball(join(legacyOut, 'sdk.tgz'), '1.2.3', '0.29.5').name,
+      ).toBe('@qwen-code/sdk');
+
+      // Now validate the 6-package SDK with CLI_PACKAGE_PATH pointing to the
+      // 6-package CLI manifest: riscv64-linux/qwen-session-scan must be
+      // enforced and failing to ship it must throw.
+      writeFileSync(
+        join(sdkRoot, 'package.json'),
+        JSON.stringify({
+          name: '@qwen-code/sdk',
+          version: '1.2.3',
+          files: ['dist'],
+          exports: { '.': './dist/index.mjs' },
+        }),
+      );
+      writeFileSync(join(sdkRoot, 'dist', 'index.mjs'), 'export {};\n');
+      writeFileSync(join(sdkRoot, 'dist', 'BUNDLED_CLI_VERSION'), '0.29.5\n');
+      process.env.CLI_PACKAGE_PATH = cliDir;
+      const fullOut = join(work, 'handoff-full');
+      packSdk(sdkRoot, fullOut, '1.2.3', '0.29.5');
+      expect(
+        validateSdkTarball(join(fullOut, 'sdk.tgz'), '1.2.3', '0.29.5').name,
+      ).toBe('@qwen-code/sdk');
+
+      rmSync(
+        join(
+          sdkCliDir,
+          'vendor',
+          'session-scan',
+          'riscv64-linux',
+          'qwen-session-scan',
+        ),
+      );
+      expect(() =>
+        packSdk(
+          sdkRoot,
+          join(work, 'handoff-missing-riscv64'),
+          '1.2.3',
+          '0.29.5',
+        ),
+      ).toThrow(
+        /missing dist\/cli\/vendor\/session-scan\/riscv64-linux\/qwen-session-scan/,
+      );
+    } finally {
+      if (prevCliPath === undefined) {
+        delete process.env.CLI_PACKAGE_PATH;
+      } else {
+        process.env.CLI_PACKAGE_PATH = prevCliPath;
+      }
+    }
   },
 );
 

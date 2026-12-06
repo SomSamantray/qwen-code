@@ -52,6 +52,9 @@ describe('session-scanner helper resolution', () => {
     expect(sessionScannerPath('linux', 'arm64')).toMatch(
       /vendor[/\\]session-scan[/\\]arm64-linux[/\\]qwen-session-scan$/,
     );
+    expect(sessionScannerPath('linux', 'riscv64')).toMatch(
+      /vendor[/\\]session-scan[/\\]riscv64-linux[/\\]qwen-session-scan$/,
+    );
     expect(sessionScannerPath('darwin', 'arm64')).toMatch(
       /vendor[/\\]session-scan[/\\]arm64-darwin[/\\]qwen-session-scan$/,
     );
@@ -61,10 +64,11 @@ describe('session-scanner helper resolution', () => {
     expect(sessionScannerPath('freebsd', 'x64')).toBeUndefined();
   });
 
-  it('ships valid executable prebuilt helpers for x64-linux, arm64-linux, and arm64-darwin', () => {
+  it('ships valid executable prebuilt helpers for x64-linux, arm64-linux, riscv64-linux, and arm64-darwin', () => {
     for (const [arch, machine] of [
       ['x64', 62],
       ['arm64', 183],
+      ['riscv64', 243],
     ] as const) {
       const linuxBinary = sessionScannerPath('linux', arch);
       expect(linuxBinary).toBeDefined();
@@ -118,17 +122,20 @@ describe('session-scanner helper resolution', () => {
     ).toBeUndefined();
   });
 
-  it('pins Linux x86_64 and aarch64 O_NOFOLLOW literals in session-scan source', () => {
+  it('pins Linux x86_64, aarch64, and riscv64 O_NOFOLLOW literals in session-scan source', () => {
     const rsPath = path.resolve(
       path.dirname(fileURLToPath(import.meta.url)),
       '../../vendor/session-scan/src/qwen-session-scan.rs',
     );
     const source = fs.readFileSync(rsPath, 'utf8');
     expect(source).toMatch(
-      /target_arch = "x86_64"[\s\S]*?const OPEN_SAFE_FLAGS: i32 = (?:0x20000|0o400000) \| (?:0x800|0o4000);/,
+      /target_arch = "x86_64"\)\)\]\r?\nconst OPEN_SAFE_FLAGS: i32 = (?:0x20000|0o400000) \| (?:0x800|0o4000);/,
     );
     expect(source).toMatch(
-      /target_arch = "aarch64"[\s\S]*?const OPEN_SAFE_FLAGS: i32 = (?:0x8000|0o100000) \| (?:0x800|0o4000);/,
+      /target_arch = "aarch64"\)\)\]\r?\nconst OPEN_SAFE_FLAGS: i32 = (?:0x8000|0o100000) \| (?:0x800|0o4000);/,
+    );
+    expect(source).toMatch(
+      /target_arch = "riscv64"\)\)\]\r?\nconst OPEN_SAFE_FLAGS: i32 = (?:0x20000|0o400000) \| (?:0x800|0o4000);/,
     );
   });
 

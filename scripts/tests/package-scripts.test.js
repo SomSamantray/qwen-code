@@ -3327,6 +3327,9 @@ describe('package scripts', () => {
           'linux-x64:package/vendor/ripgrep/x64-linux/rg',
         );
         expect(entries.map(([name]) => name)).toContain(
+          'linux-riscv64:package/vendor/session-scan/riscv64-linux/qwen-session-scan',
+        );
+        expect(entries.map(([name]) => name)).toContain(
           'darwin-arm64:package/vendor/session-scan/arm64-darwin/qwen-session-scan',
         );
         for (const [name, mode] of entries) {

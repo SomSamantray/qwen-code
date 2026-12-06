@@ -34,6 +34,25 @@ const TARGETS = {
       header[5] === 1 &&
       header.readUInt16LE(18) === 183,
   },
+  'riscv64-linux': {
+    rustTarget: 'riscv64gc-unknown-linux-musl',
+    alwaysPassTarget: true,
+    extraRustcArgs: [
+      '-C',
+      'target-feature=+crt-static',
+      '-C',
+      'linker=rust-lld',
+      '-C',
+      'linker-flavor=ld.lld',
+    ],
+    binaryName: 'qwen-session-scan',
+    verifyHeader: (header) =>
+      header.length >= 20 &&
+      header.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) &&
+      header[4] === 2 &&
+      header[5] === 1 &&
+      header.readUInt16LE(18) === 243,
+  },
   'x64-darwin': {
     rustTarget: 'x86_64-apple-darwin',
     binaryName: 'qwen-session-scan',
@@ -98,7 +117,10 @@ const args = [
   `${root}=/src`,
   '-D',
   'warnings',
-  ...(targetKey !== hostKey ? ['--target', spec.rustTarget] : []),
+  ...(spec.extraRustcArgs ?? []),
+  ...(spec.alwaysPassTarget || targetKey !== hostKey
+    ? ['--target', spec.rustTarget]
+    : []),
   '-o',
   output,
   sourceRel,
